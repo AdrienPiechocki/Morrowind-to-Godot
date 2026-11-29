@@ -234,7 +234,10 @@ func _cutout_material(m: BaseMaterial3D) -> Material:
 const STRUCT_WORDS := ["rock", "boulder", "floor", "flr", "column", "wall", "bridge", "mezz", "plank",
 	"pit", "beam", "ramp", "stair", "platform", "walkway", "deck", "pole", "ceil", "blacksquare"]
 const NOT_STRUCT_WORDS := ["moss", "rug", "rope", "vine", "banner", "kelp", "_dj", "web", "curtain",
-	"tapestry", "cloth", "torch", "scorch", "lamp", "light"]
+	"tapestry", "cloth", "torch", "scorch", "lamp", "light", "door", "_ban_", "waterfall", "decal", "blood"]
+# Modules d'architecture (ex_vivec_w_c_01 : mur courbe de la Plaza d'Almas Thirr…) : sans collision dans le NIF,
+# Morrowind fait collisionner leur géométrie visible ; leur nom ne contient pas toujours un mot de STRUCT_WORDS.
+const ARCH_PREFIXES := ["ex_", "in_", "tr_ex_", "tr_in_"]
 const MIN_STRUCT_SIZE := 1.2
 # Feuillage (alpha scissor) : avec les mipmaps, les feuilles s'amincissent puis DISPARAISSENT quand on
 # s'éloigne. Seuil d'alpha abaissé + alpha-to-coverage (effectif avec le MSAA).
@@ -365,7 +368,7 @@ func _make_missing_colliders(key: String) -> void:
 		if m.mesh == null:
 			continue
 		var low := String(m.name).to_lower()
-		if not _has_word(low, STRUCT_WORDS) or _has_word(low, NOT_STRUCT_WORDS):
+		if not (_has_word(low, STRUCT_WORDS) or _starts_with_any(low, ARCH_PREFIXES)) or _has_word(low, NOT_STRUCT_WORDS):
 			continue
 		var size := m.get_aabb().size * m.global_transform.basis.get_scale().abs()
 		if maxf(size.x, maxf(size.y, size.z)) < MIN_STRUCT_SIZE or _has_collider(m):

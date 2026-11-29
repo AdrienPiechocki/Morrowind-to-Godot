@@ -56,7 +56,11 @@ def rnd(v, nd=4):
 STRUCT_WORDS = ("rock", "boulder", "floor", "flr", "column", "wall", "bridge", "mezz", "plank", "pit", "beam",
                 "ramp", "stair", "platform", "walkway", "deck", "pole", "ceil", "blacksquare")
 NOT_STRUCT_WORDS = ("moss", "rug", "rope", "vine", "banner", "kelp", "_dj", "web", "curtain", "tapestry",
-                    "cloth", "torch", "scorch", "lamp", "light")
+                    "cloth", "torch", "scorch", "lamp", "light", "door", "_ban_", "waterfall", "decal", "blood")
+# Modules d'architecture (ex_vivec_w_c_01 : mur courbe, in_velothismall_room_02 : coque de piece...) : sans noeud de
+# collision dans le NIF, Morrowind fait collisionner leur geometrie visible. Leur nom ne contient pas toujours un
+# mot de STRUCT_WORDS (w_c = wall curve), d'ou ce critere par prefixe, avec les memes exclusions.
+ARCH_PREFIXES = ("ex_", "in_", "tr_ex_", "tr_in_")
 STRUCT_MIN_SIZE_M = 1.2
 
 
@@ -64,8 +68,10 @@ def structural_collision(rid, key, model):
     """(positions, indices) de collision pour un modele structurel sans collision, sinon None."""
     if not model.prims:
         return None
-    name = (str(rid) + " " + key.rsplit("/", 1)[-1]).lower()
-    if not any(w in name for w in STRUCT_WORDS) or any(w in name for w in NOT_STRUCT_WORDS):
+    base = key.rsplit("/", 1)[-1].lower()
+    name = (str(rid) + " " + base).lower()
+    arch = str(rid).lower().startswith(ARCH_PREFIXES) or base.startswith(ARCH_PREFIXES)
+    if not (arch or any(w in name for w in STRUCT_WORDS)) or any(w in name for w in NOT_STRUCT_WORDS):
         return None
     if model.size / 100.0 < STRUCT_MIN_SIZE_M:           # unites Morrowind -> metres
         return None
