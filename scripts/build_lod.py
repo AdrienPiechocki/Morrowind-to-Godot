@@ -140,9 +140,9 @@ def min_size_at(gx, gy):
 
 # Supports : une piece haute conservee (Ebon Tower d'Old Ebonheart, sommet de tour, toit...) repose souvent sur un
 # empilement de pieces plus petites que la taille mini. Sans elles, elle flotte dans le ciel. Pour chaque objet
-# conserve dont la base est nettement au-dessus du terrain, on garde les objets filtres dont le sommet atteint sa
-# base et dont le centre est sous son emprise, en descendant la pile (un support garde qui flotte encore devient a
-# son tour un objet a soutenir).
+# conserve dont la base est nettement au-dessus du terrain, on garde les objets filtres dont le centre est sous son
+# emprise et qui, soit le portent (sommet a sa base), soit l'habillent (meme axe, moitie basse), en descendant la
+# pile (un support garde qui flotte encore devient a son tour un objet a soutenir).
 FLOAT_GAP = 256.0             # unites MW : base au-dessus du terrain de plus que ca = l'objet flotte
 SUPPORT_MIN_SIZE = 128.0      # unites MW : pas les babioles
 SUPPORT_REACH = 64.0          # le sommet du support arrive a moins de ca sous la base (ou la depasse)
@@ -214,8 +214,16 @@ def select_assets(cells):
             found = np.zeros(len(ci), dtype=bool)
             for k in todo:
                 b = box[k]
-                found |= ((ctr[ci, 0] >= b[0]) & (ctr[ci, 0] <= b[3]) & (ctr[ci, 1] >= b[1]) & (ctr[ci, 1] <= b[4])
-                          & (box[ci, 5] >= b[2] - SUPPORT_REACH) & (box[ci, 2] < b[2] - SUPPORT_BELOW))
+                inside = (ctr[ci, 0] >= b[0]) & (ctr[ci, 0] <= b[3]) & (ctr[ci, 1] >= b[1]) & (ctr[ci, 1] <= b[4])
+                # dessous : le sommet atteint la base de l'objet
+                below = (box[ci, 5] >= b[2] - SUPPORT_REACH) & (box[ci, 2] < b[2] - SUPPORT_BELOW)
+                # autour : piece du meme axe (chaque centre dans l'emprise de l'autre) qui habille la moitie basse de
+                # l'objet. Le pilier long de « Distant Ebon Tower » n'est en bas qu'une boite violette (vfx_purple),
+                # cachee en jeu par les etages de tour en pierre (5 m, filtres) qui l'entourent.
+                cx, cy = ctr[k]
+                around = ((cx >= box[ci, 0]) & (cx <= box[ci, 3]) & (cy >= box[ci, 1]) & (cy <= box[ci, 4])
+                          & (box[ci, 5] >= b[2] - SUPPORT_REACH) & (box[ci, 2] < (b[2] + b[5]) * 0.5))
+                found |= inside & (below | around)
             new = ci[found]
             keep[new] = True
             cand[new] = False
