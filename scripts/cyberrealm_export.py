@@ -44,6 +44,33 @@ def copy_tree(src, dst):
         shutil.copytree(src, dst, ignore=shutil.ignore_patterns("*.import"), dirs_exist_ok=True)
 
 
+NO_LODS_IMPORT = """[remap]
+
+importer="scene"
+importer_version=1
+%s
+[params]
+
+meshes/generate_lods=false
+"""
+
+
+def no_lods(models_dir):
+    """Modeles Morrowind (exterieur detaille + interieurs) importes SANS LOD. Godot en genere par surface ; pour les
+    petites cartes de feuillage et de petales, l'erreur de simplification calculee est quasi nulle (~0,2 mm) et ces
+    LOD sont choisis des quelques metres QUEL QUE SOIT lod_bias : les fleurs perdaient leurs petales en s'eloignant.
+    Ces meshes sont legers, les LOD n'y apportent rien. Les farlands (models/lod) gardent les leurs.
+    Un .import existant garde son uid ; Godot complete les autres parametres a l'import."""
+    for g in Path(models_dir).rglob("*.gltf"):
+        imp = Path(str(g) + ".import")
+        uid = ""
+        if imp.is_file():
+            m = re.search(r'^uid="([^"]+)"', imp.read_text(encoding="utf-8"), re.M)
+            if m:
+                uid = f'uid="{m.group(1)}"\n'
+        imp.write_text(NO_LODS_IMPORT % uid, encoding="utf-8")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--src", default=str(ROOT / "godot_export" / "morrowind"),
@@ -68,6 +95,7 @@ def main():
     for d in ("models", "textures", "fx", "shaders", "scripts"):
         if (SRC / d).is_dir():
             copy_tree(SRC / d, HERE / d)
+    no_lods(HERE / "models" / "world")
     if (SRC / "farlands.tscn").is_file():
         shutil.copy(SRC / "farlands.tscn", HERE / "farlands.tscn")
         wr(HERE / "farlands.tscn", rd(HERE / "farlands.tscn").replace(OLD, P))

@@ -94,3 +94,28 @@ def convert_textures(jobs, workers):
         with ProcessPoolExecutor(max_workers=workers) as ex:
             errors = [e for e in ex.map(_convert_one, jobs, chunksize=16) if e]
     return errors
+
+
+def prune_textures(texdir, gltf_files):
+    """Supprime de `texdir` les images qu'aucun des glTF n'utilise : restes d'une conversion precedente (autre
+    modlist, textures HD...) qui sinon s'accumulent et sont recopies dans le projet Godot. Retourne (n, octets)."""
+    import json
+    used = set()
+    for g in gltf_files:
+        try:
+            with open(g, "r", encoding="utf-8") as f:
+                for im in json.load(f).get("images", []):
+                    if im.get("uri"):
+                        used.add(os.path.basename(im["uri"]))
+        except (OSError, ValueError):
+            return 0, 0          # glTF illisible : on ne supprime rien
+    n = size = 0
+    if not os.path.isdir(texdir):
+        return 0, 0
+    for name in os.listdir(texdir):
+        path = os.path.join(texdir, name)
+        if name not in used and os.path.isfile(path):
+            size += os.path.getsize(path)
+            os.remove(path)
+            n += 1
+    return n, size

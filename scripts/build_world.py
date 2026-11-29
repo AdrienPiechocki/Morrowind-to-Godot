@@ -387,6 +387,11 @@ def main():
     errors = mwassets.convert_textures(
         [(src, os.path.join(texdir, dst), a.tex_max_side) for dst, src in needed.items()], a.workers)
     L.report_textures([{"missing_textures": sorted(missing)}], errors, outdir)
+    import glob
+    n_old, b_old = mwassets.prune_textures(texdir, glob.glob(os.path.join(outdir, "exterior.gltf"))
+                                           + glob.glob(os.path.join(outdir, "interiors", "*.gltf")))
+    if n_old:
+        print(f"[+] {n_old} unused texture(s) removed ({b_old / 1e6:.0f} MB)", file=sys.stderr, flush=True)
     with open(os.path.join(outdir, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
     print(f"[OK] exterior + {len(interior_tasks)} interior(s) in {time.time() - t0:.0f}s -> {outdir}",

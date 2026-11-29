@@ -434,6 +434,11 @@ def main():
     errors = mwassets.convert_textures(
         [(src, os.path.join(texdir, dst), a.tex_max_side) for dst, src in needed.items()], a.workers)
     report_textures(results, errors, outdir)
+    # tous les chunks sont reecrits a chaque passe (les anciens lod_*.gltf sont supprimes au debut)
+    n_old, b_old = mwassets.prune_textures(texdir, [os.path.join(outdir, f) for f in os.listdir(outdir)
+                                                    if re.fullmatch(r"lod_-?\d+_-?\d+\.gltf", f)])
+    if n_old:
+        print(f"[+] {n_old} unused texture(s) removed ({b_old / 1e6:.0f} MB)", file=sys.stderr, flush=True)
 
     manifest = {
         "scale": mwgltf.SCALE,
