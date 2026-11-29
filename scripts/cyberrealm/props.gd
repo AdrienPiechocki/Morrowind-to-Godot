@@ -28,6 +28,9 @@ const NOT_PHYS_WORDS := ["-colonly", "plant", "flora", "grass", "tree_", "_tree"
 	"fireplace", "smoke", "steam", "lantern", "lamp", "torch", "signpost", "signbase", "active_sign", "post",
 	"rack", "hook", "coals", "practice_mat",
 	"var_blood", "decal"]                     # flaques de sang (t_glb_var_blood_*), décalques muraux : peints au sol/mur
+# Mêmes exclusions lues dans le nom du MESH (chemin du NIF, « exterior_f/furn_banner_tavern_01.nif ») : les
+# enseignes de boutique ont un id sans rapport (« TR_m3_AT_tavern »), et sans collider elles tombaient.
+const NOT_PHYS_MESH_WORDS := ["banner", "_ban_", "flag"]
 # Étagères : leur collider d'origine (« -colonly ») est une boîte pleine qui englobe les rayons. Les objets posés
 # dessus étaient enfermés dedans (rayon de visée bloqué, corps éjectés au réveil) : il est remplacé par le mesh visible.
 const SHELF_WORDS := ["shelf"]
@@ -164,7 +167,8 @@ func _process_mesh(mi: MeshInstance3D) -> void:
 				_add_sway(mi, low)
 	elif (_has_word(low, STATIC_BOX_WORDS) or low.begins_with("urn")) and not low.contains("-colonly"):
 		_add_static_box(mi)
-	elif (_starts_with_any(low, ITEM_PREFIXES) or not _has_word(low, NOT_PHYS_WORDS)) \
+	elif (_starts_with_any(low, ITEM_PREFIXES) or not (_has_word(low, NOT_PHYS_WORDS)
+			or _has_word(String(mi.mesh.resource_name).to_lower(), NOT_PHYS_MESH_WORDS))) \
 			and not _starts_with_any(low, NOT_PHYS_PREFIXES):
 		_add_rigid(mi)
 

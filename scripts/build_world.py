@@ -217,6 +217,7 @@ def main():
     disabled = L.script_disabled_ids(data)
     records, rtypes, ltex, landscape = {}, {}, {}, {}
     ext_cells, int_cells = {}, {}
+    marker_doors = set()         # PrisonMarker...: points de teleportation du jeu, pas des portes
     for r in data:
         t = r.get("type")
         rid = (r.get("id") or "").lower()
@@ -224,6 +225,8 @@ def main():
             records[rid] = r["mesh"]
         if rid and t:
             rtypes[rid] = t
+        if t == "Door" and L.is_game_marker(r.get("mesh")):
+            marker_doors.add(rid)
         if t == "Landscape" and r.get("grid"):
             landscape[(int(r["grid"][0]), int(r["grid"][1]))] = r
         elif t == "LandscapeTexture":
@@ -255,7 +258,8 @@ def main():
             if ref.get("deleted") or not isinstance(dest, dict):
                 continue
             name = (dest.get("cell") or "").strip()
-            if name and name.lower() in int_cells and rtypes.get((ref.get("id") or "").lower()) == "Door":
+            rid = (ref.get("id") or "").lower()
+            if name and name.lower() in int_cells and rtypes.get(rid) == "Door" and rid not in marker_doors:
                 out.append((ref, name, dest))
         return out
 
@@ -267,7 +271,8 @@ def main():
         best, best_d = None, None
         for r in (target_cell or {}).get("references") or []:
             dest = r.get("destination")
-            if r.get("deleted") or not isinstance(dest, dict) or not dest.get("translation"):
+            if r.get("deleted") or not isinstance(dest, dict) or not dest.get("translation") \
+                    or (r.get("id") or "").lower() in marker_doors:
                 continue
             dcell = (dest.get("cell") or "").strip().lower()
             if (parent_name or "").lower() != dcell and not (parent_name is None and dcell not in int_cells):

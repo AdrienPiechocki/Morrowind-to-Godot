@@ -2489,6 +2489,9 @@ def find_interior_doors(cell, record_map, interiors_by_name):
         rec_info = record_map.get((ref.get("id") or "").lower(), {})
         if rec_info.get("type") != "Door":
             continue
+        # PrisonMarker (Marker_Prison.nif) : point d'arrivee d'un joueur arrete, pas une porte
+        if re.search(r"(^|[\\/])marker_[^\\/]*$", rec_info.get("mesh") or "", re.I):
+            continue
         out.append((ref, name, dest))
     return out
 

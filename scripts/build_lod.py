@@ -32,6 +32,13 @@ from mwlog import Progress, eprint, vprint
 
 LOD_TYPES = {"Static", "Activator"}
 MESH_SKIP = re.compile(r"marker|editor", re.I)
+# Marqueurs du jeu enregistres comme Door (PrisonMarker -> Marker_Prison.nif) : leur destination est la ou le jeu
+# envoie un joueur arrete, ce n'est pas une porte. Les portes invisibles (editormarker.nif : echelles...) restent.
+GAME_MARKER_MESH = re.compile(r"(^|[\\/])marker_[^\\/]*$", re.I)
+
+
+def is_game_marker(mesh):
+    return bool(GAME_MARKER_MESH.search(mesh or ""))
 
 # ---- etat partage avec les workers (fork : copie sans serialisation) ----
 G = {}
@@ -131,6 +138,91 @@ def min_size_at(gx, gy):
     return G["min_size"] * (1.0 + G["size_growth"] * max(dx, dy))
 
 
+# Supports : une piece haute conservee (Ebon Tower d'Old Ebonheart, sommet de tour, toit...) repose souvent sur un
+# empilement de pieces plus petites que la taille mini. Sans elles, elle flotte dans le ciel. Pour chaque objet
+# conserve dont la base est nettement au-dessus du terrain, on garde les objets filtres dont le sommet atteint sa
+# base et dont le centre est sous son emprise, en descendant la pile (un support garde qui flotte encore devient a
+# son tour un objet a soutenir).
+FLOAT_GAP = 256.0             # unites MW : base au-dessus du terrain de plus que ca = l'objet flotte
+SUPPORT_MIN_SIZE = 128.0      # unites MW : pas les babioles
+SUPPORT_REACH = 64.0          # le sommet du support arrive a moins de ca sous la base (ou la depasse)
+SUPPORT_BELOW = 32.0          # la base du support est sous celle de l'objet soutenu (pas un objet pose a cote)
+SUPPORT_PASSES = 32
+
+
+def _world_aabb(model, tr, rot, scale):
+    lo, hi = model.lo, model.hi
+    corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])],
+                       dtype=np.float64)
+    w = corners @ (mwgltf.euler_to_matrix(*rot) * scale).T + np.asarray(tr, dtype=np.float64)
+    return w.min(axis=0), w.max(axis=0)
+
+
+def ground_height(x, y):
+    """Hauteur du terrain (unites MW) au sommet de grille le plus proche ; None sans terrain."""
+    cs = mwterrain.CELL_SIZE
+    gx, gy = int(math.floor(x / cs)), int(math.floor(y / cs))
+    cache = G.setdefault("heights", {})
+    if (gx, gy) not in cache:
+        land = G["landscape"].get((gx, gy))
+        cache[(gx, gy)] = mwterrain.decode_heights(land) if land is not None else None
+    h = cache[(gx, gy)]
+    if h is None:
+        return None
+    i = min(max(int(round((x - gx * cs) / cs * 64)), 0), 64)
+    j = min(max(int(round((y - gy * cs) / cs * 64)), 0), 64)
+    return float(h[j, i])
+
+
+def select_assets(cells):
+    """[(mesh, model, translation, rotation, scale)] des references d'un chunk gardees au loin : taille mini
+    selon la distance, plus les supports des objets gardes."""
+    items, keep = [], []
+    for gx, gy, refs in cells:
+        min_size = min_size_at(gx, gy)
+        for rid, tr, rot, scale in refs:
+            rec = G["records"].get(rid)
+            if rec is None:
+                continue
+            model = get_model(rec)
+            if model is None or not model.prims:
+                continue
+            items.append((rec, model, tr, rot, scale))
+            keep.append(model.size * scale >= min_size)
+    if not items:
+        return []
+    keep = np.array(keep, dtype=bool)
+    sizes = np.array([m.size * s for _, m, _, _, s in items])
+    cand = ~keep & (sizes >= SUPPORT_MIN_SIZE)
+    if cand.any():
+        box = np.array([np.concatenate(_world_aabb(m, t, r, s)) for _, m, t, r, s in items])   # (n, 6)
+        ctr = (box[:, :2] + box[:, 3:5]) * 0.5
+
+        def floating(idx):
+            out = []
+            for k in idx:
+                g = ground_height(ctr[k, 0], ctr[k, 1])
+                if g is not None and box[k, 2] > g + FLOAT_GAP:
+                    out.append(k)
+            return np.array(out, dtype=np.int64)
+
+        todo = floating(np.flatnonzero(keep))
+        for _ in range(SUPPORT_PASSES):
+            if not len(todo) or not cand.any():
+                break
+            ci = np.flatnonzero(cand)
+            found = np.zeros(len(ci), dtype=bool)
+            for k in todo:
+                b = box[k]
+                found |= ((ctr[ci, 0] >= b[0]) & (ctr[ci, 0] <= b[3]) & (ctr[ci, 1] >= b[1]) & (ctr[ci, 1] <= b[4])
+                          & (box[ci, 5] >= b[2] - SUPPORT_REACH) & (box[ci, 2] < b[2] - SUPPORT_BELOW))
+            new = ci[found]
+            keep[new] = True
+            cand[new] = False
+            todo = floating(new)
+    return [it for it, k in zip(items, keep) if k]
+
+
 def build_chunk(task):
     cx, cy = task
     t0 = time.time()
@@ -184,19 +276,12 @@ def build_chunk(task):
     mesh_ids = {}
     inst = {}                 # cle de maillage -> [(t, q, s)] : instancies en un seul noeud (1 draw call / materiau)
     placed = 0
-    for gx, gy, refs in cells:
-        for rid, tr, rot, scale in refs:
-            rec = G["records"].get(rid)
-            if rec is None:
-                continue
-            key = rec.replace("\\", "/").lower()
-            model = get_model(rec)
-            if model is None or model.size * scale < min_size_at(gx, gy):
-                continue
-            if key not in mesh_ids:
-                mesh_ids[key] = add_model_mesh(builder, key, model, needed)
-            inst.setdefault(key, []).append(mwgltf.ref_node(tr, rot, scale))
-            placed += 1
+    for rec, model, tr, rot, scale in select_assets(cells):
+        key = rec.replace("\\", "/").lower()
+        if key not in mesh_ids:
+            mesh_ids[key] = add_model_mesh(builder, key, model, needed)
+        inst.setdefault(key, []).append(mwgltf.ref_node(tr, rot, scale))
+        placed += 1
     # Un noeud "Inst_<n>" par modele. Instance unique : placee dans le glTF. Plusieurs instances : leurs
     # transformations vont dans lod_<cx>_<cy>.inst.json et farlands.gd en fait un MultiMesh (1 draw call
     # par materiau, quel que soit le nombre de copies) : Godot 4.7 n'importe pas EXT_mesh_gpu_instancing.

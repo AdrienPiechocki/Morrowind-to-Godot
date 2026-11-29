@@ -140,7 +140,7 @@ func _prepare_interior(key: String, it: Node3D) -> void:
 #  - LOD générés à l'import (generate_lods) : la simplification réduit à rien les quelques quads d'un feuillage.
 # Les feuillages (nom de flore ou surface alpha scissor) ignorent donc l'occlusion et gardent leur mesh complet.
 const FLORA_WORDS := ["flora", "tree_", "_tree", "grass", "bush", "shrub", "plant", "fern", "kelp", "weed", "reed", "leaf",
-	"leaves", "vine", "mushroom", "shroom", "fungus", "lichen"]
+	"leaves", "vine", "mushroom", "shroom", "fungus", "lichen", "flower", "petal", "lily", "ingflor"]
 
 func _fix_flora(root_n: Node) -> void:
 	for mi in root_n.find_children("*", "MeshInstance3D", true, false):
@@ -153,10 +153,77 @@ func _fix_flora(root_n: Node) -> void:
 
 static func _has_scissor(mi: MeshInstance3D) -> bool:
 	for s in mi.mesh.get_surface_count():
-		var m := mi.get_active_material(s) as BaseMaterial3D
+		var am := mi.get_active_material(s)
+		var m := am as BaseMaterial3D
 		if m != null and m.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
 			return true
+		if am is ShaderMaterial and (am as ShaderMaterial).has_meta("cutout"):
+			return true
 	return false
+
+# Feuillage/pétales en alpha scissor : avec les mipmaps, l'alpha d'une feuille fine est moyenné avec le vide autour ;
+# à quelques mètres il passe sous le seuil et la feuille DISPARAÎT (tiges seules, fleurs sans pétales).
+# L'alpha-to-coverage ne compense que sous MSAA (inactif en FXAA, le réglage par défaut). On remplace donc ces
+# matériaux par un shader qui remonte l'alpha selon le niveau de mipmap lu (1 + 0,25 par niveau) : la couverture
+# reste celle de la texture pleine résolution, à toute distance.
+const CUTOUT_MIP_SCALE := 0.25
+const CUTOUT_CODE := """
+shader_type spatial;
+render_mode %s, depth_draw_opaque, diffuse_burley, specular_schlick_ggx;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 albedo_color : source_color = vec4(1.0);
+uniform bool use_vertex_color = false;
+uniform float cutoff = 0.5;
+uniform float mip_scale = 0.25;
+uniform float roughness = 1.0;
+uniform float metallic = 0.0;
+uniform float specular = 0.5;
+void fragment() {
+	vec4 c = albedo_color * texture(albedo_tex, UV);
+	if (use_vertex_color) {
+		c *= COLOR;
+	}
+	vec2 px = UV * vec2(textureSize(albedo_tex, 0));
+	vec2 dx = dFdx(px);
+	vec2 dy = dFdy(px);
+	float lod = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
+	ALBEDO = c.rgb;
+	ALPHA = c.a * (1.0 + lod * mip_scale);
+	ALPHA_SCISSOR_THRESHOLD = cutoff;
+	ROUGHNESS = roughness;
+	METALLIC = metallic;
+	SPECULAR = specular;
+}
+"""
+var _cutout_shaders := {}     # cull_mode -> Shader
+var _cutout_mats := {}        # BaseMaterial3D d'origine -> ShaderMaterial
+
+func _cutout_material(m: BaseMaterial3D) -> Material:
+	if _cutout_mats.has(m):
+		return _cutout_mats[m]
+	var out: Material = m
+	# Cascades/eau : animées par waterfalls.gd sur le BaseMaterial3D ; sans texture : rien à compenser.
+	if m.albedo_texture != null and not String(m.resource_name).to_lower().contains("water"):
+		var cull := "cull_back" if m.cull_mode == BaseMaterial3D.CULL_BACK else "cull_disabled"
+		if not _cutout_shaders.has(cull):
+			var sh := Shader.new()
+			sh.code = CUTOUT_CODE % cull
+			_cutout_shaders[cull] = sh
+		var sm := ShaderMaterial.new()
+		sm.shader = _cutout_shaders[cull]
+		sm.resource_name = m.resource_name
+		sm.set_meta("cutout", true)
+		sm.set_shader_parameter("albedo_tex", m.albedo_texture)
+		sm.set_shader_parameter("albedo_color", m.albedo_color)
+		sm.set_shader_parameter("use_vertex_color", m.vertex_color_use_as_albedo)
+		sm.set_shader_parameter("cutoff", m.alpha_scissor_threshold)
+		sm.set_shader_parameter("mip_scale", CUTOUT_MIP_SCALE)
+		sm.set_shader_parameter("roughness", m.roughness)
+		sm.set_shader_parameter("metallic", m.metallic)
+		sm.set_shader_parameter("specular", m.metallic_specular)
+		out = sm
+	_cutout_mats[m] = out
+	return out
 
 # ── Corrections de géométrie (export Morrowind) ─────────────────────
 
@@ -239,6 +306,8 @@ func _fix_materials(root_n: Node) -> void:
 			if scissor:
 				m.alpha_scissor_threshold = minf(m.alpha_scissor_threshold, ALPHA_CUTOFF)
 				m.alpha_antialiasing_mode = BaseMaterial3D.ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE
+				if not _is_dedicated_server() and not String(mi.name).to_lower().contains("waterfall"):
+					mesh.surface_set_material(s, _cutout_material(m))
 
 # Vrai si la surface est une NAPPE PLANE à deux faces : tous les sommets dans un même plan (à 2 mm près) et des
 # triangles orientés dans les deux sens (un quad par face, superposés). Limité aux petites surfaces (décor).
