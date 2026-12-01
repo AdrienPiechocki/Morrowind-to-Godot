@@ -134,7 +134,7 @@ def build_exterior(task):
             ti = mwterrain.decode_texture_grid(land)
             px = G["land_tex"].bake(ti, land.get("_plugin")) if ti is not None else None
             if px is None:
-                px = np.empty((16 * T, 16 * T, 4), dtype=np.float32)
+                px = np.empty((16 * (T or 4), 16 * (T or 4), 4), dtype=np.float32)
                 px[:] = mwterrain.DEFAULT_COLOR
             name = f"land_{gx}_{gy}.png"
             Image.fromarray((np.clip(np.flipud(px[..., :3]), 0, 1) * 255 + 0.5).astype(np.uint8), "RGB") \
@@ -191,7 +191,9 @@ def main():
     ap.add_argument("--grid")
     ap.add_argument("--cell", default="")
     ap.add_argument("--depth", type=int, default=3)
-    ap.add_argument("--tex-px", type=int, default=1024)
+    ap.add_argument("--tex-px", type=int, default=0,
+                    help="pixels par cell de la texture du terrain ; 0 (defaut) = resolution native des textures "
+                         "de sol, sans reduction")
     ap.add_argument("--tex-max-side", type=int, default=1024)
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -294,7 +296,7 @@ def main():
     print("[..] Indexing meshes and textures...", file=sys.stderr, flush=True)
     mesh_index = mwassets.AssetIndex([d for d in a.meshes.split(os.pathsep) if d])
     tex_index = mwassets.AssetIndex([d for d in a.textures.split(os.pathsep) if d])
-    T = max(a.tex_px // 16, 1)
+    T = max(a.tex_px // 16, 1) if a.tex_px > 0 else 0
     G.update(outdir=outdir, tile_px=T, tex_side=a.tex_max_side, landscape=landscape, records=records,
              mesh_index=mesh_index, tex_index=tex_index, models={}, collision=True, tex_prefix="textures/",
              land_tex=mwterrain.LandTextures(ltex, tex_index, T))

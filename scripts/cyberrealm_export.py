@@ -71,6 +71,33 @@ def no_lods(models_dir):
         imp.write_text(NO_LODS_IMPORT % uid, encoding="utf-8")
 
 
+LAND_TEX_IMPORT = """[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+%s
+[params]
+
+compress/mode=2
+mipmaps/generate=true
+detect_3d/compress_to=0
+"""
+
+
+def land_textures_vram(models_dir):
+    """Textures du terrain proche (land_X_Y.png) en VRAM compressee. Elles sont cuites a la resolution native
+    des textures de sol (16 tuiles x 256 px = 4096 px par cell) : en Lossless, ~85 Mio de VRAM par cell avec
+    les mipmaps ; compressees, ~11 Mio. Un .import existant garde son uid."""
+    for png in Path(models_dir).rglob("land_*.png"):
+        imp = Path(str(png) + ".import")
+        uid = ""
+        if imp.is_file():
+            m = re.search(r'^uid="([^"]+)"', imp.read_text(encoding="utf-8"), re.M)
+            if m:
+                uid = f'uid="{m.group(1)}"\n'
+        imp.write_text(LAND_TEX_IMPORT % uid, encoding="utf-8")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--src", default=str(ROOT / "godot_export" / "morrowind"),
@@ -96,6 +123,7 @@ def main():
         if (SRC / d).is_dir():
             copy_tree(SRC / d, HERE / d)
     no_lods(HERE / "models" / "world")
+    land_textures_vram(HERE / "models" / "world")
     if (SRC / "farlands.tscn").is_file():
         shutil.copy(SRC / "farlands.tscn", HERE / "farlands.tscn")
         wr(HERE / "farlands.tscn", rd(HERE / "farlands.tscn").replace(OLD, P))

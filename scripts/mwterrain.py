@@ -134,34 +134,58 @@ def register_ltex(ltex_map, rec):
 class LandTextures:
     """Bake de la texture d'une cell (melange facon moteur des couches de terrain).
     ltex_map : {(plugin, index): fichier} (voir register_ltex). Les indices d'un LAND
-    se resolvent dans les LTEX du plugin qui contient ce LAND, comme dans le moteur."""
+    se resolvent dans les LTEX du plugin qui contient ce LAND, comme dans le moteur.
+    tile_px : pixels par tuile (1/16 de cell). 0 = resolution native : chaque cell est cuite a la taille de
+    la plus grande de ses couches, aucune texture n'est reduite (terrain proche) ; > 0 = taille fixe (farlands)."""
+
+    NATIVE_FALLBACK = 256        # cell sans aucune texture lisible, en mode natif
 
     def __init__(self, ltex_map, texture_index, tile_px):
         self.ltex_map = ltex_map
         self.index = texture_index
         self.T = tile_px
-        self.layers = {}
+        self.images = {}         # (plugin, vtex) -> image PIL RGBA a sa taille d'origine, ou None
+        self.layers = {}         # (plugin, vtex, T) -> tableau (T, T, 4)
 
-    def _layer(self, vtex, plugin=None):
+    def _image(self, vtex, plugin=None):
         key = (plugin, vtex)
-        if key in self.layers:
-            return self.layers[key]
-        T = self.T
+        if key in self.images:
+            return self.images[key]
         if vtex == 0:
             name = "_land_default.dds"
         else:
             name = self.ltex_map.get((plugin, vtex - 1)) or self.ltex_map.get((None, vtex - 1), "")
-        px = None
+        img = None
         path = self.index.find_texture(name) if name else None
         if path:
             try:
                 from PIL import Image
                 img = Image.open(path)
                 img.load()
-                img = img.convert("RGBA").resize((T, T), Image.BILINEAR)
-                px = np.flipud(np.asarray(img, dtype=np.float32) / 255.0)     # lignes de bas en haut
+                img = img.convert("RGBA")
             except Exception:
-                px = None
+                img = None
+        self.images[key] = img
+        return img
+
+    def tile_size(self, ti, plugin=None):
+        """Pixels par tuile pour cuire la grille `ti` (taille fixe, ou native = plus grand cote des couches)."""
+        if self.T > 0:
+            return self.T
+        sides = [max(img.size) for img in (self._image(int(v), plugin) for v in np.unique(ti)) if img is not None]
+        return max(sides) if sides else self.NATIVE_FALLBACK
+
+    def _layer(self, vtex, plugin, T):
+        key = (plugin, vtex, T)
+        if key in self.layers:
+            return self.layers[key]
+        from PIL import Image
+        img = self._image(vtex, plugin)
+        px = None
+        if img is not None:
+            if img.size != (T, T):
+                img = img.resize((T, T), Image.BILINEAR)
+            px = np.flipud(np.asarray(img, dtype=np.float32) / 255.0)     # lignes de bas en haut
         self.layers[key] = px
         return px
 
@@ -178,14 +202,14 @@ class LandTextures:
         return (a00 * (1 - fx) + a01 * fx) * (1 - fy) + (a10 * (1 - fx) + a11 * fx) * fy
 
     def bake(self, ti, plugin=None):
-        """ti : grille 16x16 -> (16T, 16T, 4) float32, lignes de bas en haut."""
-        T = self.T
+        """ti : grille 16x16 -> (16T, 16T, 4) float32, lignes de bas en haut (T : voir tile_size)."""
+        T = self.tile_size(ti, plugin)
         vals, counts = np.unique(ti, return_counts=True)
         # la couche la plus etendue sert de base, les plus petites sont peintes par-dessus
         order = sorted(zip(vals.tolist(), counts.tolist()), key=lambda vc: (-vc[1], vc[0]))
         out = None
         for vt, _ in order:
-            tex = self._layer(vt, plugin)
+            tex = self._layer(vt, plugin, T)
             if tex is None:
                 tex = np.empty((T, T, 4), dtype=np.float32)
                 tex[:] = DEFAULT_COLOR
